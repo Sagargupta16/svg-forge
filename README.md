@@ -45,7 +45,7 @@ Then ask for what you need: "an animated header for my README", "a cover scene t
 </p>
 
 1. **A script draws, not the model.** The agent writes your request down as a small JSON file and `forge.py` draws from it, so the same input gives the same bytes. When no kind fits, the agent draws by hand from a starter file, and that file goes through the same gate.
-2. **The validator refuses what would break in silence.** In a README image GitHub runs no script and loads nothing from another site, and pale text is gone on its white page. Every rule has an id and a message that says what is wrong ([all rules](skills/animated-svg/scripts/validate_svg.py)).
+2. **The validator refuses what would break in silence.** In a README image GitHub runs no script and loads nothing from another site, and pale text is gone on its white page (an error with `--strict-contrast`, which the skill uses, else a warning). Every rule has an id and a message that says what is wrong ([all rules](skills/animated-svg/scripts/validate_svg.py)).
 3. **A file that passes can still look wrong.** An agent cannot watch a loop, so `frames.py` puts moments of it on one PNG and the agent reads that: entrances, overlaps, and whether the last frame leads back into the first.
 4. **The markup comes last**: one `<picture>` with a source for each theme and screen.
 
@@ -138,7 +138,7 @@ claude plugin uninstall svg-forge@svg-forge
 
 # copies made with npx skills
 npx skills update
-npx skills remove animated-svg
+npx skills remove animated-svg motion-scene svg-audit
 ```
 
 </details>

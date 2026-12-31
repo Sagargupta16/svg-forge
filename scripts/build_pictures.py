@@ -483,6 +483,7 @@ def draw(*pictures) -> None:
 
 SKILL = ROOT / "skills" / "animated-svg"
 sys.path.insert(0, str(SKILL / "scripts"))
+sys.dont_write_bytecode = True
 import forge  # noqa: E402
 import frames  # noqa: E402
 import validate_svg  # noqa: E402
