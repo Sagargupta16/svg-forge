@@ -23,6 +23,7 @@ To look at the output, `python scripts/preview.py --frames` writes contact sheet
 
 - The shipped scripts run on users' machines with the Python 3.12+ standard library only. Add no runtime dependency.
 - Generated, never edited by hand: `skills/animated-svg/assets/templates/`, the SVGs and `README.md` in `examples/` (`examples/data/` is input), and `docs/hero*.svg`. `python scripts/preview.py --rebuild` writes them from the recipe table, and the output must be byte-identical across runs.
+- Also generated: `docs/readme/*.svg`, the two pictures of the README. `python scripts/build_pictures.py` draws them from a real `forge.py` and `validate_svg.py` run; run it again after a change to either, and never edit the SVGs.
 - A colour or contrast fix goes into `forge.py` or `themes.py`, followed by `--rebuild`.
 - Desktop bytes do not depend on `--device`. For a phone file, add `--device both` to the existing recipe in `scripts/preview.py`; a second recipe duplicates the desktop file.
 - `examples/` has a 600 KB budget (a test checks it), so fold a new phone file into an existing recipe before adding an example.
