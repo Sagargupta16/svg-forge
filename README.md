@@ -14,18 +14,42 @@
 
 </div>
 
-A Claude Code plugin for designing animated SVGs that look deliberate and render everywhere they are shown: self-contained files for any web page, app, docs site or GitHub README, poster PNGs for slides, email and link previews, and React + Motion scenes for web apps. The header above was made with it; open this page on a phone and it swaps to a layout drawn for that width.
+A Claude Code plugin that designs, draws and checks animated SVGs. You get self-contained files that move wherever an image can be shown: on a web page, in an app, on a docs site, in a GitHub README. For places that take no SVG (slides, email, link previews) it makes a poster PNG, and for web apps it builds React + Motion scenes.
+
+<p>
+<picture>
+  <source media="(max-width: 1011px) and (prefers-color-scheme: dark)" srcset="docs/readme/install-dark-phone.svg">
+  <source media="(max-width: 1011px)" srcset="docs/readme/install-light-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/install-dark.svg">
+  <img src="docs/readme/install-light.svg" width="880" alt="Left, a terminal: claude plugin install svg-forge --marketplace Sagargupta16/svg-forge adds the marketplace and the plugin. Now in Claude Code: the skills animated-svg, motion-scene and svg-audit, the svg-designer agent, and scripts that draw, check, show and shrink files. Right, Claude Code: asked to make an animated header for my README, it loads the animated-svg skill. Back comes a header with a moving wave and the title Bluefin, as header-dark.svg, header-light.svg, header-dark-mobile.svg and header-light-mobile.svg, 2.8 to 3.1 KB each, with 0 errors and 0 warnings from validate_svg.py, and the picture markup for README.md.">
+</picture>
+</p>
+
+```bash
+claude plugin install svg-forge --marketplace Sagargupta16/svg-forge
+```
+
+Then ask for what you need: "an animated header for my README", "a cover scene that shows how this tool works". The header at the top of this page was made with it; open the page on a phone and it swaps to a layout drawn for that width.
+
+**[How it works](#how-it-works) | [What's inside](#whats-inside) | [Other ways to use it](#install) | [Kinds, sizes and themes](#kinds-sizes-and-themes) | [Gallery](#gallery) | [What GitHub allows](#what-github-allows-in-one-paragraph)**
+
+## How it works
+
+<p>
+<picture>
+  <source media="(max-width: 1011px) and (prefers-color-scheme: dark)" srcset="docs/readme/how-it-works-dark-phone.svg">
+  <source media="(max-width: 1011px)" srcset="docs/readme/how-it-works-light-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/how-it-works-dark.svg">
+  <img src="docs/readme/how-it-works-light.svg" width="880" alt="Five steps. 1, your ask and your data: make an animated header for my README, and banner.json. 2, forge.py writes four files from one command: dark and light, desktop and phone. 3, all four pass the 24 rules of validate_svg.py with 0 errors and 0 warnings. Two other files are refused there: card.svg by SV008, image href points outside the file, and title.svg by SV022, text Bluefin is 1.54:1 on GitHub light, needs 4.5:1. 4, the agent looks at 6 moments of the motion that frames.py puts on one sheet. 5, only then comes the markup to paste into README.md, one source for each theme and screen.">
+</picture>
+</p>
+
+1. **A script draws, not the model.** The agent writes your request down as a small JSON file and `forge.py` draws from it, so the same input gives the same bytes. When no kind fits, the agent draws by hand from a starter file, and that file goes through the same gate.
+2. **The validator refuses what would break in silence.** In a README image GitHub runs no script and loads nothing from another site, and pale text is gone on its white page. Every rule has an id and a message that says what is wrong ([all rules](skills/animated-svg/scripts/validate_svg.py)).
+3. **A file that passes can still look wrong.** An agent cannot watch a loop, so `frames.py` puts moments of it on one PNG and the agent reads that: entrances, overlaps, and whether the last frame leads back into the first.
+4. **The markup comes last**: one `<picture>` with a source for each theme and screen.
 
 It packages what actually worked (and what broke) while building animated README cards, project cover scenes and diagrams: the rules, the gotchas with their fixes, a generator, and a validator that catches the mistakes that make an SVG silently stop animating.
-
-## Install
-
-```
-/plugin marketplace add Sagargupta16/svg-forge
-/plugin install svg-forge@svg-forge
-```
-
-The generator and validator are plain Python 3.12+ scripts with no dependencies, so they also work without Claude Code.
 
 ## What's inside
 
@@ -42,17 +66,82 @@ The generator and validator are plain Python 3.12+ scripts with no dependencies,
 | [`frames.py`](skills/animated-svg/scripts/frames.py) | Renders an animation's timeline as a PNG contact sheet (headless Chrome, Edge or Chromium), so an agent can see the timing, overlaps and loop seam. `--poster` writes one clean PNG of the finished frame for slides, email and link previews. |
 | [`optimize_svg.py`](skills/animated-svg/scripts/optimize_svg.py) | An animation-safe minifier that checks its output before writing, plus an [SVGO config](skills/animated-svg/assets/svgo.config.mjs) that keeps animations intact. |
 
-Ask Claude for "an animated header for my README" or "a cover scene that shows how this tool works", or run the scripts directly:
+## Install
+
+<details open>
+<summary><b>Claude Code, as a plugin</b></summary>
 
 ```bash
-python skills/animated-svg/scripts/forge.py --kind flow --timing long \
-  --data "push -> build -> test -> deploy" --theme both --out pipeline.svg
-python skills/animated-svg/scripts/forge.py --kind ring --theme nord --size og \
-  --data examples/data/goals.json --out goals.svg
+claude plugin install svg-forge --marketplace Sagargupta16/svg-forge
+```
+
+This one line needs Claude Code 2.1.292 or later. Inside a session, these two do the same:
+
+```
+/plugin marketplace add Sagargupta16/svg-forge
+/plugin install svg-forge@svg-forge
+```
+
+The skills load by themselves when a request fits. To call one by name, type `/svg-forge:animated-svg`, `/svg-forge:motion-scene` or `/svg-forge:svg-audit`.
+
+</details>
+
+<details>
+<summary><b>Codex, Grok Build (formerly Cursor), GitHub Copilot and other agents</b></summary>
+
+```bash
+npx skills add Sagargupta16/svg-forge
+```
+
+It asks which skills and which agents you want, and puts the skill folders into your project. The scripts are inside `animated-svg`, so they come along and work from there.
+
+| Agent | Add this to skip the question | The skills land in | Call one by name |
+| --- | --- | --- | --- |
+| [Codex](https://learn.chatgpt.com/docs/build-skills) | `-a codex` | `.agents/skills/` | `$animated-svg` |
+| [Grok Build](https://docs.grok.com/build/agents-window/skills) | `-a grok` | `.agents/skills/` | type `/` and pick it |
+| [GitHub Copilot](https://docs.github.com/en/copilot/concepts/customizations/agent-skills) | `-a github-copilot` | `.agents/skills/` | `/animated-svg` |
+| Claude Code, without the plugin | `-a claude-code` | `.claude/skills/` | `/animated-svg` |
+
+- `--skill animated-svg` takes only that one. `svg-audit` reads the other two, so take all three when you want it.
+- The `svg-designer` agent does not come along; only the Claude Code plugin has it.
+- The copies for Claude Code and Codex were tested here: every script ran from both kinds of folder. How each agent calls a skill comes from its own documentation.
+
+</details>
+
+<details>
+<summary><b>The scripts alone, without an agent</b></summary>
+
+They are plain Python 3.12+ scripts with no dependencies. Only `frames.py` needs something more: Chrome, Edge or Chromium.
+
+```bash
+git clone https://github.com/Sagargupta16/svg-forge
+cd svg-forge
+python skills/animated-svg/scripts/forge.py --kind flow --timing long --data "push -> build -> test -> deploy" --theme both --out pipeline.svg
+python skills/animated-svg/scripts/forge.py --kind ring --theme nord --size og --data examples/data/goals.json --out goals.svg
 python skills/animated-svg/scripts/validate_svg.py goals.svg --strict-contrast
 python skills/animated-svg/scripts/frames.py goals.svg
 python skills/animated-svg/scripts/pack.py skills/animated-svg/assets/packs/profile.json --out-dir assets/cards
 ```
+
+`forge.py --help` lists every option.
+
+</details>
+
+<details>
+<summary><b>Update or remove it</b></summary>
+
+```bash
+# the Claude Code plugin
+claude plugin marketplace update svg-forge
+claude plugin update svg-forge@svg-forge      # then restart Claude Code
+claude plugin uninstall svg-forge@svg-forge
+
+# copies made with npx skills
+npx skills update
+npx skills remove animated-svg
+```
+
+</details>
 
 ## Where it runs
 
@@ -62,9 +151,89 @@ Anywhere an image shows. Browsers play SMIL and CSS animation inside `<img>`, `<
 
 An 840 px card in a phone's README column, about 308 px wide, shows at about 0.37x, so its labels turn to texture. `--device both` writes a second file drawn 320 px wide with no text under 10.5 px: tiles in two columns, flows and timelines top to bottom, calendars on the last 26 weeks, long labels wrapped. The printed `<picture>` shows the phone file and swaps in the desktop one from 1012 px, GitHub's large breakpoint, or from your own page's width with `--breakpoint`; with `--theme both` that is four files and four sources, like the header above. Details: [github-readme.md](skills/animated-svg/references/github-readme.md) section 3b.
 
-## Sizes and themes
+## Kinds, sizes and themes
 
 `--size` takes a preset (`readme`, `card`, `og`, `linkedin-banner`, `square`, `story`, `icon-128` and more), a width or `WxH`, for every kind. Thirteen kinds lay out at that canvas; the other ten scale their layout in without distortion ([themes-and-sizes.md](skills/animated-svg/references/themes-and-sizes.md)). `--theme` takes `dark`, `light` or `both` (GitHub's pair with a `<picture>` snippet), any preset, `auto:#ff6b6b` for a brand color, or a palette JSON; `--mode both` writes the dark and light pair for any family that has one. Text always reaches 4.5:1 and marks 3:1, and any color that had to move is reported.
+
+<details>
+<summary><b>The 23 kinds</b></summary>
+
+| Kind | What it draws |
+| --- | --- |
+| **Stats and data** | |
+| `tiles` | a grid of stat tiles; looping turns it into a spotlight |
+| `stats` | a summary card: glyph rows and a grade ring |
+| `streak` | total, current and longest contribution streak |
+| `chart` | a line chart that draws in, with the peak marked |
+| `bars` | labelled progress bars that grow |
+| `breakdown` | parts of a whole: stacked bar, donut or pie, with a legend |
+| `radar` | 3 to 8 axes, with an optional second series to compare |
+| `ring` | progress rings |
+| `calendar` | a contribution heatmap of 53 weeks |
+| `skyline` | the contribution year as an isometric city |
+| **Headers, cards and identity** | |
+| `hero` | title, taglines that take turns, status pill, a small network |
+| `banner` | header or footer banner over a drifting shape, in six variants |
+| `heading` | a numbered section heading with a rule that draws in |
+| `card` | project card: status, summary, tags, language, stars, forks |
+| `quote` | one quote, or several that take turns |
+| `badge` | a label and value pill |
+| `logos` | a logo wall, or a strip that scrolls |
+| `marquee` | text chips that scroll at a constant speed |
+| `divider` | a thin line with a pulse |
+| **Diagrams and stories** | |
+| `flow` | boxes and arrows with packets on the way, from JSON or text like `a -> b, c` |
+| `timeline` | career or history, across or down |
+| `typing` | a terminal that types |
+| **Small marks** | |
+| `loader` | 11 variants: `spinner`, `dots`, `bar`, `pulse`, `orbit`, `bars`, `wave`, `ring`, `blocks`, `clock`, `bounce` |
+
+All but `badge`, `divider` and `loader` have a phone layout. The data each one takes is in [kinds.md](skills/animated-svg/references/kinds.md).
+
+</details>
+
+<details>
+<summary><b>The 15 size presets</b></summary>
+
+| Preset | Size | For |
+| --- | --- | --- |
+| `readme` | 880 wide | full-width README image |
+| `readme-half` | 430 wide | two README images side by side |
+| `card` | 400x200 | small stat or link card |
+| `og` | 1280x640 | GitHub repository social preview |
+| `banner-wide` | 1500x500 | X (Twitter) profile header |
+| `linkedin-banner` | 1584x396 | LinkedIn profile background |
+| `youtube-banner` | 2560x1440 | YouTube channel banner |
+| `square` | 1080x1080 | square social post |
+| `story` | 1080x1920 | 9:16 story or reel cover |
+| `slide-16x9` | 1920x1080 | slide or video frame |
+| `icon-512` | 512x512 | web app icon |
+| `icon-128` | 128x128 | browser extension store icon |
+| `icon-64` | 64x64 | small app or list icon |
+| `favicon-32` | 32x32 | favicon |
+| `avatar-460` | 460x460 | profile picture |
+
+At icon sizes the labels of the ten scaled kinds are too small to read, so take one of the other thirteen there, or a mark without labels. `python skills/animated-svg/scripts/sizes.py --list` prints this table.
+
+</details>
+
+<details>
+<summary><b>The 15 theme presets, and your own</b></summary>
+
+| `--theme` | What you get |
+| --- | --- |
+| `github-dark`, `github-light` | GitHub's two pages; `dark` and `light` for short, `both` for the pair |
+| `nord`, `dracula`, `tokyo-night`, `gruvbox-dark`, `one-dark` | dark only |
+| `catppuccin-mocha`, `catppuccin-latte` | the `catppuccin` family, dark and light |
+| `solarized-dark`, `solarized-light` | the `solarized` family |
+| `high-contrast-dark`, `high-contrast-light` | the `high-contrast` family |
+| `transparent-dark`, `transparent-light` | no background: the page shows through |
+| `auto:#ff6b6b` | a theme built from one brand color, dark and light |
+| `my-palette.json` | your own colors on top of a preset ([an example](skills/animated-svg/assets/palettes/ember.json)) |
+
+`--accent "#rrggbb"` changes the accent of any of them. `python skills/animated-svg/scripts/themes.py --list` prints the presets.
+
+</details>
 
 ## Timing presets
 
@@ -128,6 +297,8 @@ npx -y @sagargupta1610/skillcheck@0.2.5 lint skills
 ```
 
 Evals: `evals/` holds a `claude plugin eval` suite (13 cases). Run `claude plugin eval . --scaffold --allow-tools Write Edit`; add `Bash` on Linux, macOS or WSL2.
+
+The two pictures at the top come from `python scripts/build_pictures.py`. It runs the generator and the validator and draws what they return, so run it again after a change to either.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a kind (with its phone layout), a validator rule or skill content, and [SECURITY.md](SECURITY.md) for reporting issues.
 
