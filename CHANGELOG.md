@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. Follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2027-01-01
+
+### Fixed
+
+- `validate_svg.py` now reports external references it passed before: a `url()` with a quote or a parenthesis inside its quotes or with no closing parenthesis, CSS written with backslash escapes, a bare string in `image-set()` and an `<?xml-stylesheet?>` line.
+- `forge.py` refuses an inlined logo whose style uses `image-set()`, which could load a file from outside the SVG.
+
 ## [0.4.0] - 2026-11-04
 
 ### Added

@@ -4521,7 +4521,9 @@ def logo_attrs(attrs: dict[str, str], ids: set[str], prefix: str, what: str) -> 
         low = value.lower()
         if name.lower().startswith("on"):
             raise ForgeError(f"{what} has an event handler ({name}); refused")
-        if "\\" in value or any(bad in low for bad in ("javascript:", "@import", "expression(")):
+        if "\\" in value or any(
+            bad in low for bad in ("javascript:", "@import", "expression(", "image-set(")
+        ):
             raise ForgeError(f"{what} has a scripted or escaped value in {name}; refused")
         if name == "id":
             if value in ids:

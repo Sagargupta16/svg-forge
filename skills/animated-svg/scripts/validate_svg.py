@@ -15,8 +15,9 @@ Rules (error unless marked warn):
   SV005  <script> element
   SV006  on* event handler attribute or javascript: URL
   SV007  <foreignObject>                                                      web: warn
-  SV008  external reference in href, xlink:href, src or url(): only #id and data: load
-         inside an SVG image                                     web: warn except file:
+  SV008  external reference in href, xlink:href, src, url(), image-set() or an
+         xml-stylesheet line: only #id and data: load inside an SVG image
+                                                                 web: warn except file:
   SV009  @import or a remote @font-face in CSS                                web: warn
   SV010  no accessible name: role="img" with aria-label or aria-labelledby, or
          aria-hidden="true" for decoration
@@ -58,6 +59,7 @@ Exit status: 1 when any file has an error, 0 when there are only warnings or non
 from __future__ import annotations
 
 import argparse
+import html
 import itertools
 import json
 import math
@@ -104,7 +106,13 @@ RULES = {
 # Run when contrast is on: the CLI default (warn), or contrast="warn"/"error" in the API.
 CONTRAST_RULES = {rule: RULES[rule] for rule in ("SV021", "SV022", "SV023")}
 
-URL_REF = re.compile(r"url\(\s*(['\"]?)([^'\")]*)\1\s*\)", re.I)
+# a quoted URL may hold ) or the other quote, and a missing ) still loads in a browser
+URL_REF = re.compile(r"""url\(\s*(?:"([^"]*)|'([^']*)|([^\s)]*))""", re.I)
+IMAGE_SET = re.compile(r"image-set\(([^;{}]*)", re.I)
+# image-set() also takes bare strings; url("...") and type("...") are left to URL_REF
+IMAGE_SET_STRING = re.compile(r"""((?:url|type)\(\s*)?(?:"([^"]*)"?|'([^']*)'?)""", re.I)
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|([^\n]))")
+PI_HREF = re.compile(r"""(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 CLOCK = re.compile(r"^\s*(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)\s*(h|min|s|ms)?\s*$")
 CSS_TIME = re.compile(r"(?<![\w.-])(\d*\.?\d+)(ms|s)\b", re.I)
 CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
@@ -179,8 +187,11 @@ def split(name: str) -> tuple[str, str]:
     return ns, local
 
 
-def parse(text: str) -> Node:
-    """Parse with expat into a small tree that keeps line numbers. Refuses DTDs."""
+def parse(text: str, stylesheets: list[tuple[int, str]] | None = None) -> Node:
+    """Parse with expat into a small tree that keeps line numbers. Refuses DTDs.
+
+    stylesheets collects (line, href) of each <?xml-stylesheet?> instruction.
+    """
     parser = expat.ParserCreate(namespace_separator="}")
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     stack: list[Node] = []
@@ -202,6 +213,13 @@ def parse(text: str) -> Node:
         if stack:
             stack[-1].text.append(data)
 
+    def instruction(name: str, data: str) -> None:
+        if name == "xml-stylesheet" and stylesheets is not None:
+            for m in PI_HREF.finditer(data):
+                href = html.unescape(m.group(1) or m.group(2) or "")
+                stylesheets.append((parser.CurrentLineNumber, href))
+
+    parser.ProcessingInstructionHandler = instruction
     parser.StartDoctypeDeclHandler = refuse
     parser.EntityDeclHandler = refuse
     parser.StartElementHandler = start
@@ -241,6 +259,26 @@ def classify(ref: str) -> str:
     return "remote"
 
 
+def css_unescape(css: str) -> str:
+    """CSS with its backslash escapes decoded, as a browser reads it: u\\72l( is url(."""
+
+    def decode(m: re.Match[str]) -> str:
+        if m.group(2) is not None:
+            return m.group(2)
+        code = int(m.group(1), 16)
+        return chr(code) if 0 < code < 0xD800 or 0xDFFF < code <= 0x10FFFF else "\ufffd"
+
+    return CSS_ESCAPE.sub(decode, css)
+
+
+def css_urls(css: str) -> list[str]:
+    """Every URL that unescaped CSS (or a presentation attribute) asks a browser to load."""
+    refs = ["".join(m.groups(default="")) for m in URL_REF.finditer(css)]
+    for body in IMAGE_SET.findall(css):
+        refs += [a or b for func, a, b in IMAGE_SET_STRING.findall(body) if not func]
+    return refs
+
+
 def check_ref(report: Report, line: int, where: str, ref: str, web: bool) -> None:
     kind = classify(ref)
     if kind == "local":
@@ -277,16 +315,17 @@ def css_checks(report: Report, root: Node, web: bool) -> dict[str, object]:
     infinite = 0
     animated_classes: set[str] = set()
     severity = "warn" if web else "error"
-    for line, css in style_texts(root):
+    for line, raw in style_texts(root):
+        css = css_unescape(raw)
         if re.search(r"@import\b", css, re.I):
             report.add("SV009", severity, line, "CSS @import loads an external stylesheet")
         for face in re.findall(r"@font-face\s*\{[^}]*\}", css, re.I):
-            if any(classify(m.group(2)) not in ("local", "data") for m in URL_REF.finditer(face)):
+            if any(classify(ref) not in ("local", "data") for ref in css_urls(face)):
                 report.add("SV009", severity, line, "@font-face loads a remote font")
-        for m in URL_REF.finditer(css):
-            check_ref(report, line, "CSS url()", m.group(2), web)
-        keyframes += len(KEYFRAMES.findall(css))
-        plain = KEYFRAMES.sub("", css)
+        for ref in css_urls(css):
+            check_ref(report, line, "CSS url()", ref, web)
+        keyframes += len(KEYFRAMES.findall(raw))
+        plain = KEYFRAMES.sub("", raw)
         bodies = [(sel, body) for sel, body in CSS_RULE.findall(plain)] or [("", plain)]
         for selector, body in bodies:
             for decl in re.findall(r"animation(?:-duration)?\s*:\s*([^;}]+)", body, re.I):
@@ -1416,8 +1455,9 @@ def validate_text(
         for dash in DASHES:
             if dash in line:
                 report.add("SV014", "error", n, f"U+{ord(dash):04X} dash; use - or --")
+    stylesheets: list[tuple[int, str]] = []
     try:
-        root = parse(text)
+        root = parse(text, stylesheets)
     except DeclarationError as exc:
         report.add("SV001", "error", exc.line, f"{exc}; refused for safety")
         return report
@@ -1443,6 +1483,9 @@ def validate_text(
     if not ok_box:
         report.add("SV003", "error", root.line, "root needs viewBox with positive width and height")
 
+    for line, href in stylesheets:
+        check_ref(report, line, "<?xml-stylesheet?> href", href, web)
+
     seen: dict[str, int] = {}
     for node in root.iter():
         if node.tag == "script":
@@ -1458,8 +1501,8 @@ def validate_text(
             if local in ("href", "src") and ns in ("", XLINK_NS):
                 check_ref(report, node.line, f"<{node.tag}> {local}", value, web)
             elif local != "style":
-                for m in URL_REF.finditer(value):
-                    check_ref(report, node.line, f"<{node.tag}> {local}", m.group(2), web)
+                for ref in css_urls(css_unescape(value)):
+                    check_ref(report, node.line, f"<{node.tag}> {local}", ref, web)
         target = (node.attr("attributeName") or "").rpartition(":")[2]
         if node.tag in SMIL and target in REF_TARGETS:
             for key in ("to", "from", "by", "values"):

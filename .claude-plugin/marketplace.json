@@ -12,7 +12,7 @@
       "name": "svg-forge",
       "source": "./",
       "description": "3 skills (animated-svg, motion-scene, svg-audit), a designer subagent, a generator for 23 kinds at any size and theme with phone layouts, README starter packs, a contrast-checking validator, a frame renderer and a safe minifier.",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "license": "MIT",
       "category": "design"
     }

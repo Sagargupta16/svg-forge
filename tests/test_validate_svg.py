@@ -157,6 +157,35 @@ def test_external_references_in_href_and_url(ref: str) -> None:
     assert rules(svg(f"<style>.a{{fill:url('{ref}')}}</style>"))["SV008"] == "error"
 
 
+@pytest.mark.parametrize(
+    "css",
+    [
+        "a{fill:url('http://e.test/a(1).svg#g')}",
+        'a{fill:url("http://e.test/it\'s.svg#g")}',
+        "a{fill:url(http://e.test/a.svg#g",
+        "a{fill:u\\72l(http://e.test/a.svg#g)}",
+        '@\\69mport "http://e.test/a.css";',
+        'a{background-image:image-set("http://e.test/a.png" 1x)}',
+    ],
+)
+def test_css_that_a_browser_loads_is_an_external_reference(css: str) -> None:
+    found = rules(svg(f"<style>{css}</style>"))
+
+    assert found.keys() & {"SV008", "SV009"}
+
+
+def test_escaped_url_in_an_attribute_and_xml_stylesheet_are_references() -> None:
+    attr = svg('<rect width="1" height="1" fill="u\\72l(http://e.test/a.svg#g)"/>')
+    sheet = '<?xml-stylesheet href="http://e.test/a.css" type="text/css"?>' + svg()
+    local = svg(
+        '<style>a{background:image-set("data:image/png;base64,AA" type("image/png"))}</style>'
+    )
+
+    assert rules(attr)["SV008"] == "error"
+    assert rules(sheet)["SV008"] == "error"
+    assert rules(local) == {}
+
+
 def test_xlink_href_and_javascript_urls() -> None:
     xlink = 'xmlns:xlink="http://www.w3.org/1999/xlink"'
     text = svg(

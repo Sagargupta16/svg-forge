@@ -9,7 +9,7 @@
 </picture>
 
 [![CI](https://github.com/Sagargupta16/svg-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Sagargupta16/svg-forge/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.4.0-2563eb)
+![Version](https://img.shields.io/badge/version-0.4.1-2563eb)
 ![License](https://img.shields.io/badge/license-MIT-2563eb)
 
 </div>

@@ -7,7 +7,7 @@
     "Phone and desktop layouts, contrast checked",
     "Storyboard, generate, validate, ship"
   ],
-  "status": "v0.4.0",
+  "status": "v0.4.1",
   "meta": "MIT",
   "nodes": ["hero", "flow", "ring", "bars", "tile"]
 }
