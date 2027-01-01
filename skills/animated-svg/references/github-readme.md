@@ -23,7 +23,7 @@ What survives GitHub's pipeline, how to ship dark and light variants, the markup
 | Hover, focus, click (`:hover`, `begin="mouseover"`) | never fires | An `<img>` receives no pointer events inside the SVG. Interaction belongs to the `web` target only. |
 | `prefers-color-scheme` inside the SVG | unreliable | Follows the OS, not GitHub's theme, and fails in WebKit. Use `<picture>` (section 3). |
 
-`validate_svg.py --target standalone` checks the blocked rows for you: SV005 (`<script>`), SV006 (event handlers, `javascript:`), SV007 (`<foreignObject>`), SV008 (external references), SV009 (`@import`, remote fonts).
+`validate_svg.py --target standalone` checks the blocked rows for you: SV005 (`<script>`), SV006 (event handlers, `javascript:`), SV007 (`<foreignObject>`, HTML elements), SV008 (external references, `<?xml-stylesheet?>`), SV009 (`@import`, remote fonts).
 
 ## 3. Dark and light: `<picture>`, not in-SVG media queries
 

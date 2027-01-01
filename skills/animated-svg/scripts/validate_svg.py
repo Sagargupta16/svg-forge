@@ -5,18 +5,21 @@ Usage: validate_svg.py FILE_OR_DIR... [--target standalone|web] [--max-kb N] [--
                        [--strict-contrast] [--theme both|dark|light]
 
 Targets: standalone (README image, <img>, docs) is strict; web (SVG inlined in a page you
-control) turns external references, foreignObject and a missing xmlns into warnings.
+control) turns external references, foreignObject, HTML elements and a missing xmlns into
+warnings.
 
 Rules (error unless marked warn):
-  SV001  not well-formed XML, unreadable, or contains a DOCTYPE / ENTITY declaration
+  SV001  not well-formed XML, unreadable, not UTF-8, or contains a DOCTYPE / ENTITY
+         declaration
   SV002  root element is not <svg>
   SV003  root has no valid viewBox
   SV004  root is not in the SVG namespace (missing xmlns)                     web: warn
   SV005  <script> element
   SV006  on* event handler attribute or javascript: URL
-  SV007  <foreignObject>                                                      web: warn
-  SV008  external reference in href, xlink:href, src, url(), image-set() or an
-         xml-stylesheet line: only #id and data: load inside an SVG image
+  SV007  <foreignObject>, or an HTML element (XHTML namespace) anywhere        web: warn
+  SV008  external reference in href, xlink:href, src, ping, url(), src() or image-set(),
+         a var() or attr() inside those functions, a data: URI that holds a document,
+         or any xml-stylesheet line: only #id and data: media load inside an SVG image
                                                                  web: warn except file:
   SV009  @import or a remote @font-face in CSS                                web: warn
   SV010  no accessible name: role="img" with aria-label or aria-labelledby, or
@@ -59,7 +62,6 @@ Exit status: 1 when any file has an error, 0 when there are only warnings or non
 from __future__ import annotations
 
 import argparse
-import html
 import itertools
 import json
 import math
@@ -71,6 +73,7 @@ from xml.parsers import expat
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
+XHTML_NS = "http://www.w3.org/1999/xhtml"
 DASHES = (chr(0x2013), chr(0x2014))
 SMIL = {"animate", "animateTransform", "animateMotion", "set", "animateColor"}
 BUDGET_KB = {"standalone": 100, "web": 200}
@@ -84,7 +87,7 @@ RULES = {
     "SV004": "not in the SVG namespace",
     "SV005": "script element",
     "SV006": "event handler or javascript: URL",
-    "SV007": "foreignObject",
+    "SV007": "foreignObject or HTML element",
     "SV008": "external reference",
     "SV009": "CSS @import or remote font",
     "SV010": "no accessible name",
@@ -106,13 +109,24 @@ RULES = {
 # Run when contrast is on: the CLI default (warn), or contrast="warn"/"error" in the API.
 CONTRAST_RULES = {rule: RULES[rule] for rule in ("SV021", "SV022", "SV023")}
 
-# a quoted URL may hold ) or the other quote, and a missing ) still loads in a browser
-URL_REF = re.compile(r"""url\(\s*(?:"([^"]*)|'([^']*)|([^\s)]*))""", re.I)
-IMAGE_SET = re.compile(r"image-set\(([^;{}]*)", re.I)
-# image-set() also takes bare strings; url("...") and type("...") are left to URL_REF
-IMAGE_SET_STRING = re.compile(r"""((?:url|type)\(\s*)?(?:"([^"]*)"?|'([^']*)'?)""", re.I)
-CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|([^\n]))")
-PI_HREF = re.compile(r"""(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n]?|(.?))", re.S)
+# comment or <!-- (skipped) | "string" | 'string' | name or @name, then ( for a function
+CSS_TOKEN = re.compile(
+    r"""/\*.*?(?:\*/|\Z)|<!--|"((?:\\.|[^"\\\n])*)"?|'((?:\\.|[^'\\\n])*)'?"""
+    r"""|(@?(?:\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n]|[-\w]|[^\x00-\x7f])+)(\(?)|.""",
+    re.S,
+)
+# the rest of url( without quotes: one token, where /* and " mean nothing
+CSS_BARE_URL = re.compile(r"""(?!\s*["'])((?:\\.|[^)\\])*)\)?""", re.S)
+CSS_LOADER = re.compile(r"(?:-\w+-)?(?:url|src|image(?:-set|-rect)?|cross-fade)")
+# their value comes from elsewhere, and so does that of a custom --function()
+CSS_SUBSTITUTES = {"var", "attr", "env", "if", "inherit", "first-valid", "random-item", "toggle"}
+# data: types a browser does not open as a document, stylesheet or script
+MEDIA_DATA = re.compile(
+    r"data:\s*(?:[;,]|text/plain|(?:image|font|audio|video)/"
+    r"|application/(?:octet-stream|[^,;]*(?:font|woff|opentype|truetype)))"
+)
+XML_ENCODING = re.compile(r"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([\w.:-]+)""")
 CLOCK = re.compile(r"^\s*(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)\s*(h|min|s|ms)?\s*$")
 CSS_TIME = re.compile(r"(?<![\w.-])(\d*\.?\d+)(ms|s)\b", re.I)
 CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
@@ -187,10 +201,10 @@ def split(name: str) -> tuple[str, str]:
     return ns, local
 
 
-def parse(text: str, stylesheets: list[tuple[int, str]] | None = None) -> Node:
+def parse(text: str, stylesheets: list[int] | None = None) -> Node:
     """Parse with expat into a small tree that keeps line numbers. Refuses DTDs.
 
-    stylesheets collects (line, href) of each <?xml-stylesheet?> instruction.
+    stylesheets collects the line of each <?xml-stylesheet?> instruction.
     """
     parser = expat.ParserCreate(namespace_separator="}")
     parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
@@ -213,11 +227,9 @@ def parse(text: str, stylesheets: list[tuple[int, str]] | None = None) -> Node:
         if stack:
             stack[-1].text.append(data)
 
-    def instruction(name: str, data: str) -> None:
+    def instruction(name: str, _data: str) -> None:
         if name == "xml-stylesheet" and stylesheets is not None:
-            for m in PI_HREF.finditer(data):
-                href = html.unescape(m.group(1) or m.group(2) or "")
-                stylesheets.append((parser.CurrentLineNumber, href))
+            stylesheets.append(parser.CurrentLineNumber)
 
     parser.ProcessingInstructionHandler = instruction
     parser.StartDoctypeDeclHandler = refuse
@@ -244,14 +256,16 @@ def seconds(value: str | None) -> float | None:
     return float(c) * scale
 
 
-def classify(ref: str) -> str:
-    """local (#id or empty), data, file, js, or remote (http, https, //, relative path)."""
+def classify(ref: str, image: bool = True) -> str:
+    """local (#id or empty), data, document (a data: page, stylesheet, script, or SVG that is
+    not shown as an image), file, js, or remote (http, https, //, relative path)."""
     # browsers drop ASCII tab, LF and CR from a URL before reading its scheme
-    r = re.sub(r"[\t\n\r]", "", ref).strip().lower()
+    r = re.sub(r"[\t\n\r]", "", ref).strip(" ").lower()
     if not r or r.startswith("#"):
         return "local"
     if r.startswith("data:"):
-        return "data"
+        svg = re.match(r"data:[^,;]*svg", r)
+        return "data" if MEDIA_DATA.match(r) and (image or not svg) else "document"
     if r.startswith("file:"):
         return "file"
     if r.startswith("javascript:"):
@@ -260,27 +274,66 @@ def classify(ref: str) -> str:
 
 
 def css_unescape(css: str) -> str:
-    """CSS with its backslash escapes decoded, as a browser reads it: u\\72l( is url(."""
+    """A CSS name, string or URL with its backslash escapes decoded: u\\72l is url."""
 
     def decode(m: re.Match[str]) -> str:
-        if m.group(2) is not None:
-            return m.group(2)
+        if m.group(1) is None:
+            return m.group(2).strip("\n")  # an escaped line break continues the string
         code = int(m.group(1), 16)
         return chr(code) if 0 < code < 0xD800 or 0xDFFF < code <= 0x10FFFF else "\ufffd"
 
     return CSS_ESCAPE.sub(decode, css)
 
 
-def css_urls(css: str) -> list[str]:
-    """Every URL that unescaped CSS (or a presentation attribute) asks a browser to load."""
-    refs = ["".join(m.groups(default="")) for m in URL_REF.finditer(css)]
-    for body in IMAGE_SET.findall(css):
-        refs += [a or b for func, a, b in IMAGE_SET_STRING.findall(body) if not func]
-    return refs
+def css_loads(css: str) -> list[tuple[str, str, int]]:
+    """What CSS (or a presentation attribute) asks a browser to load, read token by token so
+    that comments and strings hide nothing: (kind, value, number of the @font-face or 0).
+
+    kind is import, url, or dynamic: a URL built by the function named in value.
+    """
+    loads: list[tuple[str, str, int]] = []
+    if "(" not in css and "@" not in css:
+        return loads
+    css = re.sub(r"\r\n?|\f", "\n", css)
+    open_functions: list[str] = []
+    faces = face = pos = 0
+    while m := CSS_TOKEN.match(css, pos):
+        pos = m.end()
+        double, single, raw_name, paren = m.groups()
+        string = double if double is not None else single
+        name = css_unescape(raw_name or "").lower()
+        if name == "@import":
+            loads.append(("import", "", face))
+        elif name == "@font-face":
+            faces += 1
+            face = faces
+        if paren:
+            bare = CSS_BARE_URL.match(css, pos) if name == "url" else None
+            if bare:
+                pos = bare.end()
+                loads.append(("url", css_unescape(bare.group(1)), face))
+                continue
+            substitute = name in CSS_SUBSTITUTES or name.startswith("--")
+            if substitute and any(CSS_LOADER.fullmatch(f) for f in open_functions):
+                loads.append(("dynamic", name, face))
+            open_functions.append(name)
+        elif string is not None:
+            if open_functions and CSS_LOADER.fullmatch(open_functions[-1]):
+                loads.append(("url", css_unescape(string), face))
+        elif m.group() == "(":
+            open_functions.append("")
+        elif m.group() == ")" and open_functions:
+            open_functions.pop()
+        elif m.group() == "}":
+            face = 0
+    return loads
 
 
-def check_ref(report: Report, line: int, where: str, ref: str, web: bool) -> None:
-    kind = classify(ref)
+def check_ref(
+    report: Report, line: int, where: str, ref: str, web: bool, image: bool = True
+) -> None:
+    """image is False where a data: SVG would join or open as a document (<use>, <a>)."""
+    kind = classify(ref, image)
     if kind == "local":
         return
     if kind == "data":
@@ -293,9 +346,25 @@ def check_ref(report: Report, line: int, where: str, ref: str, web: bool) -> Non
     if kind == "js":
         report.add("SV006", "error", line, f"{where} uses a javascript: URL")
         return
-    severity = "warn" if web and kind == "remote" else "error"
+    severity = "error" if kind == "file" or not web else "warn"
     shown = ref if len(ref) <= 80 else ref[:77] + "..."
-    report.add("SV008", severity, line, f"{where} points outside the file: {shown}")
+    what = "opens a document in a data: URI" if kind == "document" else "points outside the file"
+    report.add("SV008", severity, line, f"{where} {what}: {shown}")
+
+
+def check_css(
+    report: Report, line: int, where: str, loads: list[tuple[str, str, int]], web: bool
+) -> None:
+    for kind, value, _face in loads:
+        if kind == "url":
+            check_ref(report, line, where, value, web)
+        elif kind == "dynamic":
+            report.add(
+                "SV008",
+                "warn" if web else "error",
+                line,
+                f"{where} takes a URL from {value}(), which cannot be checked",
+            )
 
 
 def style_texts(root: Node) -> list[tuple[int, str]]:
@@ -316,14 +385,14 @@ def css_checks(report: Report, root: Node, web: bool) -> dict[str, object]:
     animated_classes: set[str] = set()
     severity = "warn" if web else "error"
     for line, raw in style_texts(root):
-        css = css_unescape(raw)
-        if re.search(r"@import\b", css, re.I):
-            report.add("SV009", severity, line, "CSS @import loads an external stylesheet")
-        for face in re.findall(r"@font-face\s*\{[^}]*\}", css, re.I):
-            if any(classify(ref) not in ("local", "data") for ref in css_urls(face)):
-                report.add("SV009", severity, line, "@font-face loads a remote font")
-        for ref in css_urls(css):
-            check_ref(report, line, "CSS url()", ref, web)
+        loads = css_loads(raw)
+        for kind, _value, _face in loads:
+            if kind == "import":
+                report.add("SV009", severity, line, "CSS @import loads an external stylesheet")
+        remote = {n for _, ref, n in loads if n and classify(ref) in ("file", "remote")}
+        for _ in remote:
+            report.add("SV009", severity, line, "@font-face loads a remote font")
+        check_css(report, line, "CSS url()", loads, web)
         keyframes += len(KEYFRAMES.findall(raw))
         plain = KEYFRAMES.sub("", raw)
         bodies = [(sel, body) for sel, body in CSS_RULE.findall(plain)] or [("", plain)]
@@ -480,6 +549,8 @@ SHAPES = {"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"}
 SIZED = SHAPES | {"image", "use", "svg", "foreignObject", "pattern", "mask", "marker", "filter"}
 # SMIL targets that hold a URL: their to, from, by and values are references too
 REF_TARGETS = {"href", "src"}
+# elements that show a data: SVG as an image, where nothing in it loads or runs
+IMAGES = {"image", "feImage"}
 TEXT_TAGS = {"text", "tspan", "textPath"}
 GRADIENTS = {"linearGradient", "radialGradient"}
 NOT_RENDERED = set(
@@ -1455,7 +1526,16 @@ def validate_text(
         for dash in DASHES:
             if dash in line:
                 report.add("SV014", "error", n, f"U+{ord(dash):04X} dash; use - or --")
-    stylesheets: list[tuple[int, str]] = []
+    declared = XML_ENCODING.match(text)
+    # a browser would read other characters than the ones checked here
+    if (
+        declared
+        and declared.group(1).lower() not in ("utf-8", "utf8")
+        and not (raw.isascii() or raw.startswith(b"\xef\xbb\xbf"))
+    ):
+        report.add("SV001", "error", 1, f"UTF-8 text declared as {declared.group(1)}")
+        return report
+    stylesheets: list[int] = []
     try:
         root = parse(text, stylesheets)
     except DeclarationError as exc:
@@ -1483,8 +1563,13 @@ def validate_text(
     if not ok_box:
         report.add("SV003", "error", root.line, "root needs viewBox with positive width and height")
 
-    for line, href in stylesheets:
-        check_ref(report, line, "<?xml-stylesheet?> href", href, web)
+    for line in stylesheets:
+        report.add(
+            "SV008",
+            "warn" if web else "error",
+            line,
+            "<?xml-stylesheet?> loads a stylesheet; put the CSS in <style>",
+        )
 
     seen: dict[str, int] = {}
     for node in root.iter():
@@ -1494,23 +1579,35 @@ def validate_text(
             )
         if node.tag == "foreignObject":
             report.add("SV007", "warn" if web else "error", node.line, "<foreignObject> is blocked")
+        elif node.ns == XHTML_NS and not (
+            node.parent and (node.parent.ns == XHTML_NS or node.parent.tag == "foreignObject")
+        ):
+            report.add(
+                "SV007",
+                "warn" if web else "error",
+                node.line,
+                f"<{node.tag}> is an HTML element: a browser runs it outside an image",
+            )
         for key, value in node.attrs.items():
             ns, local = split(key)
             if re.fullmatch(r"on[a-z]+", local.lower()):
                 report.add("SV006", "error", node.line, f"event handler attribute {local}")
-            if local in ("href", "src") and ns in ("", XLINK_NS):
-                check_ref(report, node.line, f"<{node.tag}> {local}", value, web)
+            if local in ("href", "src", "ping") and ns in ("", XLINK_NS):
+                image = node.tag in IMAGES
+                check_ref(report, node.line, f"<{node.tag}> {local}", value, web, image)
             elif local != "style":
-                for ref in css_urls(css_unescape(value)):
-                    check_ref(report, node.line, f"<{node.tag}> {local}", ref, web)
-        target = (node.attr("attributeName") or "").rpartition(":")[2]
+                check_css(report, node.line, f"<{node.tag}> {local}", css_loads(value), web)
+        target = (node.attr("attributeName") or "").strip().rpartition(":")[2]
         if node.tag in SMIL and target in REF_TARGETS:
+            # an href on the animation itself can aim it at any element
+            aimed = node.attr("href") or node.attr("href", XLINK_NS)
+            image = bool(node.parent and node.parent.tag in IMAGES and not aimed)
             for key in ("to", "from", "by", "values"):
                 raw = node.attr(key)
                 if raw is None:
                     continue
                 for item in raw.split(";") if key == "values" else [raw]:
-                    check_ref(report, node.line, f"<{node.tag}> {key}", item, web)
+                    check_ref(report, node.line, f"<{node.tag}> {key}", item, web, image)
         if node.tag in SIZED:
             for local in ("width", "height", "r", "rx", "ry"):
                 m = LENGTH.fullmatch(node.attr(local) or "")
