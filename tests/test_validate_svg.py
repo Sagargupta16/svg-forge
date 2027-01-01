@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -155,6 +156,185 @@ def test_external_references_in_href_and_url(ref: str) -> None:
     assert rules(svg(f'<use href="{ref}"/>'))["SV008"] == "error"
     assert rules(svg(f'<rect width="1" height="1" fill="url({ref})"/>'))["SV008"] == "error"
     assert rules(svg(f"<style>.a{{fill:url('{ref}')}}</style>"))["SV008"] == "error"
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        "a{fill:url('http://e.test/a(1).svg#g')}",
+        'a{fill:url("http://e.test/it\'s.svg#g")}',
+        "a{fill:url(http://e.test/a.svg#g",
+        "a{fill:u\\72l(http://e.test/a.svg#g)}",
+        '@\\69mport "http://e.test/a.css";',
+        'a{background-image:image-set("http://e.test/a.png" 1x)}',
+    ],
+)
+def test_css_that_a_browser_loads_is_an_external_reference(css: str) -> None:
+    found = rules(svg(f"<style>{css}</style>"))
+
+    assert found.keys() & {"SV008", "SV009"}
+
+
+def test_escaped_url_in_an_attribute_and_xml_stylesheet_are_references() -> None:
+    attr = svg('<rect width="1" height="1" fill="u\\72l(http://e.test/a.svg#g)"/>')
+    sheet = '<?xml-stylesheet href="http://e.test/a.css" type="text/css"?>' + svg()
+    local = svg(
+        '<style>a{background:image-set("data:image/png;base64,AA" type("image/png"))}</style>'
+    )
+
+    assert rules(attr)["SV008"] == "error"
+    assert rules(sheet)["SV008"] == "error"
+    assert rules(local) == {}
+
+
+REMOTE = "http://e.test/a.png"
+XHTML = 'xmlns="http://www.w3.org/1999/xhtml"'
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        f'a{{b:image-set(/*;*/"{REMOTE}" 1x)}}',
+        f'a{{b:image-set("data:,;" 1x, "{REMOTE}" 2x)}}',
+        f'a{{content:"\\22 ";b:image-set("{REMOTE}" 1x);c:"\\22 "}}',
+        f'a{{--u:"{REMOTE}";b:image-set(var(--u) 1x)}}',
+        "a{b:-webkit-image-set(attr(x) 1x)}",
+        "a{b:image(env(x))}",
+        "a{b:image-set(--mine() 1x)}",
+        f'a{{b:image("{REMOTE}")}}',
+        f'a{{b:cross-fade("{REMOTE}" 50%, red)}}',
+        f'a{{b:src("{REMOTE}")}}',
+        "a{b:src(var(--u))}",
+        f"a{{b:\\75rl({REMOTE})}}",
+        f'a{{content:"\\"";b:url({REMOTE})}}',
+        "a{b:url(data:text/html,x)}",
+    ],
+)
+def test_comments_strings_and_variables_hide_no_css_reference(css: str) -> None:
+    assert rules(svg(f"<style>{css}</style>")) == {"SV008": "error"}
+
+
+@pytest.mark.parametrize(
+    "css", ['@ImPoRt/**/"a.css";', '/**/@import/*;*/"a.css";', '@\\69 mport "a.css";']
+)
+def test_import_is_found_in_any_spelling(css: str) -> None:
+    assert rules(svg(f"<style>{css}</style>")) == {"SV009": "error"}
+
+
+@pytest.mark.parametrize("first", ["url(&#160;&quot;#)", "url(&#8195;'#)"])
+def test_only_css_whitespace_may_stand_before_a_quoted_url(first: str) -> None:
+    css = f"color:{first};background:url({REMOTE})"
+
+    assert rules(svg(f"<style>svg{{{css}}}</style>")) == {"SV008": "error"}
+    assert rules(svg(f'<g style="{css}"/>')) == {"SV008": "error"}
+
+
+def test_a_hash_named_url_is_not_a_url() -> None:
+    css = f'a{{x:#url(#a");c:");background:url({REMOTE})}}'
+
+    assert rules(svg(f"<style>{css}</style>")) == {"SV008": "error"}
+    assert rules(svg("<style>a{fill:url(#url);stroke:#fade}#url{x:y}</style>")) == {}
+
+
+@pytest.mark.parametrize("first", ["none/*", "none'", "none&quot;", "url(#a"])
+def test_each_item_of_animated_values_is_its_own_css(first: str) -> None:
+    def mask(values: str) -> str:
+        return svg(f'<g><animate attributeName="mask" values="{values}" dur="1s"/></g>')
+
+    assert rules(mask(f"{first};url({REMOTE})")) == {"SV008": "error"}
+    assert rules(mask("none;url(#a);url(data:image/png;base64,AA)")) == {}
+
+
+def test_unclosed_functions_are_read_in_linear_time() -> None:
+    start = time.perf_counter()
+
+    assert rules(svg(f"<style>{'var(' * 25_000}</style>"), max_kb=200) == {}
+    assert len(validate_svg.css_loads("src(" + "a(var(--b))" * 3 + ")var(--c)")) == 3
+    assert time.perf_counter() - start < 5  # 0.1 s; over a minute when it is quadratic
+
+
+def test_css_look_alikes_load_nothing() -> None:
+    css = (
+        f'/* @import "a.css"; url({REMOTE}) */'
+        f'a::after{{content:"@import url({REMOTE}) image-set(var(--u))"}}'
+        "a{fill:var(--u);background:linear-gradient(var(--a),red),url(#g)}"
+        '@font-face{font-family:x;src:url(data:application/font-woff2;base64,AA) format("woff2")}'
+    )
+
+    assert rules(svg(f"<style>{css}</style>")) == {}
+
+
+@pytest.mark.parametrize("href", ["data:text/css,a%7B%7D", "&#100;ata:text/css,a", "#x"])
+def test_every_xml_stylesheet_line_is_reported(href: str) -> None:
+    text = f'<?xml-stylesheet type="text/css" href="{href}"?>' + svg()
+
+    assert rules(text) == {"SV008": "error"}
+    assert rules(text, target="web") == {"SV008": "warn"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<iframe {XHTML} srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"/>',
+        f'<object {XHTML} data="http://e.test/"/>',
+        '<h:meta xmlns:h="http://www.w3.org/1999/xhtml" http-equiv="refresh" content="0;url=x"/>',
+        f"<metadata><p {XHTML}><b>x</b></p></metadata>",
+    ],
+)
+def test_html_elements_are_refused(body: str) -> None:
+    assert rules(svg(body)) == {"SV007": "error"}
+    assert rules(svg(body), target="web") == {"SV007": "warn"}
+
+
+def test_html_in_foreign_object_adds_no_finding_but_its_script_does() -> None:
+    def found(inner: str, target: str) -> list[tuple[str, str]]:
+        text = svg(f"<foreignObject><div {XHTML}>{inner}</div></foreignObject>")
+        report = validate_svg.validate_text(text.encode(), target=target)
+        return [(f.rule, f.severity) for f in report.findings]
+
+    assert found("<p>x</p>", "web") == [("SV007", "warn")]
+    assert found("<p>x</p>", "standalone") == [("SV007", "error")]
+    assert found("<script/>", "web") == [("SV005", "error"), ("SV007", "warn")]
+
+
+def test_editor_metadata_is_not_html() -> None:
+    body = (
+        '<metadata xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:RDF/></metadata>'
+        '<s:namedview xmlns:s="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" s:zoom="1"/>'
+        '<g xmlns:i="http://www.inkscape.org/namespaces/inkscape" i:label="Layer 1"/>'
+    )
+
+    assert rules(svg(body)) == {}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<a href="data:text/html,x"/>',
+        '<use href="data:image/svg+xml,x#a"/>',
+        '<use href="#a"><set attributeName="href" to="data:image/svg+xml,x#a"/></use>',
+        '<a href="#x" ping="http://e.test/"/>',
+        '<image href="&#160;#x"/>',
+    ],
+)
+def test_data_documents_and_pings_are_references(body: str) -> None:
+    assert rules(svg(body)) == {"SV008": "error"}
+
+
+def test_data_svg_shown_as_an_image_passes() -> None:
+    body = (
+        '<image href="data:image/svg+xml,x"><set attributeName="href" to="data:image/svg+xml,y"/>'
+        '</image><style>a{b:url("data:image/svg+xml,x")}</style>'
+    )
+
+    assert rules(svg(body)) == {}
+
+
+def test_declared_encoding_must_match_the_bytes() -> None:
+    declared = '<?xml version="1.0" encoding="gbk"?>'
+
+    assert rules(declared + svg(f"<desc>{chr(0xE9)}</desc>")) == {"SV001": "error"}
+    assert rules(declared + svg()) == {}
 
 
 def test_xlink_href_and_javascript_urls() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import zlib
 from html.parser import HTMLParser
 from pathlib import Path
@@ -287,6 +288,19 @@ def test_install_paths_are_searched_after_path(
     fake.write_bytes(b"")
     monkeypatch.setattr(frames, "install_paths", lambda: [tmp_path / "missing", fake])
     assert frames.find_browser() == str(fake)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows looks in the current folder first")
+@pytest.mark.parametrize("override", [None, "google-chrome"])
+def test_a_browser_in_the_current_folder_is_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str | None
+) -> None:
+    (tmp_path / "google-chrome.exe").write_bytes(b"")
+    (tmp_path / "bin").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(frames, "install_paths", list)
+    assert frames.find_browser(override) is None
 
 
 def test_missing_browser_override_is_a_usage_error(tmp_path: Path) -> None:
