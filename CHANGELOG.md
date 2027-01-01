@@ -6,8 +6,9 @@ All notable changes to this project are documented here. Follows [Semantic Versi
 
 ### Fixed
 
-- `validate_svg.py` now reports external references it passed before: a `url()` with a quote or a parenthesis inside its quotes or with no closing parenthesis, CSS written with backslash escapes, a bare string in `image-set()`, `image()`, `cross-fade()` or `src()`, a `var()`, `attr()` or `env()` inside those functions, any `<?xml-stylesheet?>` line, a `data:` URI that holds a document, `ping`, and an HTML element outside `<foreignObject>` (SV007, a warning with `--target web`). It reads CSS token by token, so a comment or a string no longer hides a reference or counts as one. UTF-8 text declared in another encoding is refused (SV001).
+- `validate_svg.py` now reports external references it passed before: a `url()` with a quote or a parenthesis inside its quotes or with no closing parenthesis, CSS written with backslash escapes, a bare string in `image-set()`, `image()`, `cross-fade()` or `src()`, a `var()`, `attr()` or `env()` inside those functions, any `<?xml-stylesheet?>` line, a `data:` URI that holds a document, `ping`, and an HTML element outside `<foreignObject>` (SV007, a warning with `--target web`). It reads CSS token by token, so a comment or a string no longer hides a reference or counts as one. Each item of an animation's `values` is read as its own CSS, as a browser does, and only ASCII whitespace counts as CSS whitespace in `url()`. Thousands of unclosed `var(` no longer make it slow. UTF-8 text declared in another encoding is refused (SV001).
 - `forge.py` refuses an inlined logo whose style uses `image-set()`, which could load a file from outside the SVG.
+- `frames.py` on Windows no longer runs a `chrome.exe` (or another browser name) that lies in the current folder; it looks on `PATH` and in the install folders.
 
 ## [0.4.0] - 2026-11-04
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -218,6 +219,38 @@ def test_comments_strings_and_variables_hide_no_css_reference(css: str) -> None:
 )
 def test_import_is_found_in_any_spelling(css: str) -> None:
     assert rules(svg(f"<style>{css}</style>")) == {"SV009": "error"}
+
+
+@pytest.mark.parametrize("first", ["url(&#160;&quot;#)", "url(&#8195;'#)"])
+def test_only_css_whitespace_may_stand_before_a_quoted_url(first: str) -> None:
+    css = f"color:{first};background:url({REMOTE})"
+
+    assert rules(svg(f"<style>svg{{{css}}}</style>")) == {"SV008": "error"}
+    assert rules(svg(f'<g style="{css}"/>')) == {"SV008": "error"}
+
+
+def test_a_hash_named_url_is_not_a_url() -> None:
+    css = f'a{{x:#url(#a");c:");background:url({REMOTE})}}'
+
+    assert rules(svg(f"<style>{css}</style>")) == {"SV008": "error"}
+    assert rules(svg("<style>a{fill:url(#url);stroke:#fade}#url{x:y}</style>")) == {}
+
+
+@pytest.mark.parametrize("first", ["none/*", "none'", "none&quot;", "url(#a"])
+def test_each_item_of_animated_values_is_its_own_css(first: str) -> None:
+    def mask(values: str) -> str:
+        return svg(f'<g><animate attributeName="mask" values="{values}" dur="1s"/></g>')
+
+    assert rules(mask(f"{first};url({REMOTE})")) == {"SV008": "error"}
+    assert rules(mask("none;url(#a);url(data:image/png;base64,AA)")) == {}
+
+
+def test_unclosed_functions_are_read_in_linear_time() -> None:
+    start = time.perf_counter()
+
+    assert rules(svg(f"<style>{'var(' * 25_000}</style>"), max_kb=200) == {}
+    assert len(validate_svg.css_loads("src(" + "a(var(--b))" * 3 + ")var(--c)")) == 3
+    assert time.perf_counter() - start < 5  # 0.1 s; over a minute when it is quadratic
 
 
 def test_css_look_alikes_load_nothing() -> None:

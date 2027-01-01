@@ -110,14 +110,16 @@ RULES = {
 CONTRAST_RULES = {rule: RULES[rule] for rule in ("SV021", "SV022", "SV023")}
 
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n]?|(.?))", re.S)
-# comment or <!-- (skipped) | "string" | 'string' | name or @name, then ( for a function
+# comment or <!-- (skipped) | "string" | 'string' | name, @name or #name, then ( for a
+# function. #url( is no function to a browser, so a quote after it opens a string
 CSS_TOKEN = re.compile(
     r"""/\*.*?(?:\*/|\Z)|<!--|"((?:\\.|[^"\\\n])*)"?|'((?:\\.|[^'\\\n])*)'?"""
-    r"""|(@?(?:\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n]|[-\w]|[^\x00-\x7f])+)(\(?)|.""",
+    r"""|([@#]?(?:\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n]|[-\w]|[^\x00-\x7f])+)(\(?)|.""",
     re.S,
 )
-# the rest of url( without quotes: one token, where /* and " mean nothing
-CSS_BARE_URL = re.compile(r"""(?!\s*["'])((?:\\.|[^)\\])*)\)?""", re.S)
+# the rest of url( without quotes: one token, where /* and " mean nothing. CSS whitespace is
+# ASCII only: after a no-break space, which \s matches too, a quote opens no string
+CSS_BARE_URL = re.compile(r"""(?![ \t\n]*["'])((?:\\.|[^)\\])*)\)?""", re.S)
 CSS_LOADER = re.compile(r"(?:-\w+-)?(?:url|src|image(?:-set|-rect)?|cross-fade)")
 # their value comes from elsewhere, and so does that of a custom --function()
 CSS_SUBSTITUTES = {"var", "attr", "env", "if", "inherit", "first-valid", "random-item", "toggle"}
@@ -129,7 +131,8 @@ MEDIA_DATA = re.compile(
 XML_ENCODING = re.compile(r"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([\w.:-]+)""")
 CLOCK = re.compile(r"^\s*(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)\s*(h|min|s|ms)?\s*$")
 CSS_TIME = re.compile(r"(?<![\w.-])(\d*\.?\d+)(ms|s)\b", re.I)
-CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+# a rule starts after a brace, so text without one is read once and not once per character
+CSS_RULE = re.compile(r"(?<![^{}])([^{}]+)\{([^{}]*)\}")
 KEYFRAMES = re.compile(r"@(?:-webkit-)?keyframes\s+[\w-]+\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", re.I)
 
 
@@ -295,7 +298,8 @@ def css_loads(css: str) -> list[tuple[str, str, int]]:
     if "(" not in css and "@" not in css:
         return loads
     css = re.sub(r"\r\n?|\f", "\n", css)
-    open_functions: list[str] = []
+    open_functions: list[bool] = []  # for each open parenthesis, whether its strings are URLs
+    loaders = 0  # how many of them are
     faces = face = pos = 0
     while m := CSS_TOKEN.match(css, pos):
         pos = m.end()
@@ -314,16 +318,17 @@ def css_loads(css: str) -> list[tuple[str, str, int]]:
                 loads.append(("url", css_unescape(bare.group(1)), face))
                 continue
             substitute = name in CSS_SUBSTITUTES or name.startswith("--")
-            if substitute and any(CSS_LOADER.fullmatch(f) for f in open_functions):
+            if substitute and loaders:
                 loads.append(("dynamic", name, face))
-            open_functions.append(name)
+            open_functions.append(bool(CSS_LOADER.fullmatch(name)))
+            loaders += open_functions[-1]
         elif string is not None:
-            if open_functions and CSS_LOADER.fullmatch(open_functions[-1]):
+            if open_functions and open_functions[-1]:
                 loads.append(("url", css_unescape(string), face))
         elif m.group() == "(":
-            open_functions.append("")
+            open_functions.append(False)
         elif m.group() == ")" and open_functions:
-            open_functions.pop()
+            loaders -= open_functions.pop()
         elif m.group() == "}":
             face = 0
     return loads
@@ -1596,7 +1601,10 @@ def validate_text(
                 image = node.tag in IMAGES
                 check_ref(report, node.line, f"<{node.tag}> {local}", value, web, image)
             elif local != "style":
-                check_css(report, node.line, f"<{node.tag}> {local}", css_loads(value), web)
+                # a browser splits the values of an animation first, then reads each as CSS
+                items = value.split(";") if node.tag in SMIL and local == "values" else [value]
+                for item in items:
+                    check_css(report, node.line, f"<{node.tag}> {local}", css_loads(item), web)
         target = (node.attr("attributeName") or "").strip().rpartition(":")[2]
         if node.tag in SMIL and target in REF_TARGETS:
             # an href on the animation itself can aim it at any element

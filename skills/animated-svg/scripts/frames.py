@@ -40,6 +40,11 @@ from xml.parsers import expat
 
 import validate_svg
 
+if os.name == "nt":
+    # Windows looks for a bare program name (chrome) in the current folder before PATH, and
+    # that folder can be one someone else wrote. This turns it off for this process.
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+
 THEMES = {"dark": ("#0d1117", "#8b949e"), "light": ("#ffffff", "#57606a")}  # page, caption
 FRAME_S = 1 / 60  # one display frame at 60 Hz: the last frame shown before a loop restarts
 PAD, GAP, HEAD, CAP = 12, 12, 24, 20  # sheet layout in px; sheet_size() mirrors the CSS
